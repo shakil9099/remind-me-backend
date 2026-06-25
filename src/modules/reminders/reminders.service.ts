@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import * as chrono from 'chrono-node';
@@ -21,6 +25,27 @@ export class RemindersService {
         completedAt: null,
       })
       .sort({ remindOn: 1 })
+      .lean();
+
+    return reminders.map((reminder) => ({
+      id: reminder._id.toString(),
+      title: reminder.title,
+      description: reminder.description,
+      remindOn: reminder.remindOn.toISOString(),
+    }));
+  }
+
+  async findHistory(userId: string) {
+    const reminders = await this.reminders
+      .find({
+        userId: new Types.ObjectId(userId),
+        $or: [
+          { remindOn: { $lte: new Date() } },
+          { completedAt: { $ne: null } },
+        ],
+      })
+      .sort({ remindOn: -1 })
+      .limit(100)
       .lean();
 
     return reminders.map((reminder) => ({
@@ -97,5 +122,53 @@ export class RemindersService {
       description: reminder.description,
       remindOn: reminder.remindOn.toISOString(),
     };
+  }
+
+  async reschedule(userId: string, reminderId: string, remindOnValue: string) {
+    if (!Types.ObjectId.isValid(reminderId)) {
+      throw new NotFoundException('Reminder not found');
+    }
+
+    const remindOn = new Date(remindOnValue);
+    if (remindOn <= new Date()) {
+      throw new BadRequestException('Reminder time must be in the future');
+    }
+
+    const reminder = await this.reminders.findOneAndUpdate(
+      {
+        _id: new Types.ObjectId(reminderId),
+        userId: new Types.ObjectId(userId),
+      },
+      { $set: { remindOn, completedAt: null } },
+      { new: true, runValidators: true },
+    );
+
+    if (!reminder) {
+      throw new NotFoundException('Reminder not found');
+    }
+
+    return {
+      id: reminder.id,
+      title: reminder.title,
+      description: reminder.description,
+      remindOn: reminder.remindOn.toISOString(),
+    };
+  }
+
+  async remove(userId: string, reminderId: string) {
+    if (!Types.ObjectId.isValid(reminderId)) {
+      throw new NotFoundException('Reminder not found');
+    }
+
+    const reminder = await this.reminders.findOneAndDelete({
+      _id: new Types.ObjectId(reminderId),
+      userId: new Types.ObjectId(userId),
+    });
+
+    if (!reminder) {
+      throw new NotFoundException('Reminder not found');
+    }
+
+    return { success: true };
   }
 }
